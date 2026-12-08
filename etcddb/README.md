@@ -149,7 +149,7 @@ it need not be immediate when etcd starts. An idle client can stop connecting un
 another request arrives.
 
 `connection_timeout` is a compatibility name for etcd's `DialTimeout`. In the
-currently used etcd client v3.7.2, this field does **not** bound gRPC connection
+currently used etcd client v3.7.4, this field does **not** bound gRPC connection
 establishment or the total reconnection period. The library uses it for certain
 client operations, including authentication and optional cluster-version checks,
 and to derive the initial lease keepalive timeout. This wrapper does not enable
@@ -157,7 +157,7 @@ the authentication or version-check options; the lease keepalive use applies whe
 a mutex session is created. Setting it to `"5s"` does not make the client give up
 connecting after five seconds.
 
-See the [etcd client configuration](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.2#Config),
+See the [etcd client configuration](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.4#Config),
 [gRPC client initialization](https://pkg.go.dev/google.golang.org/grpc@v1.84.0#NewClient),
 and [gRPC connection backoff](https://github.com/grpc/grpc/blob/master/doc/connection-backoff.md).
 

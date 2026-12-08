@@ -13,10 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
-var coverageRecord = regexp.MustCompile(`^(.+):[0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+$`)
+var coverageRecord = regexp.MustCompile(`^(.+):([0-9]+)\.([0-9]+),([0-9]+)\.([0-9]+) ([0-9]+) ([0-9]+)$`)
 
 func filterProfile(root string, input io.Reader, output io.Writer) error {
 	module, err := os.ReadFile(filepath.Join(root, "go.mod"))
@@ -54,6 +55,11 @@ func filterProfile(root string, input io.Reader, output io.Writer) error {
 		match := coverageRecord.FindStringSubmatch(line)
 		if match == nil {
 			return fmt.Errorf("invalid coverage record: %q", line)
+		}
+		for _, number := range match[2:] {
+			if _, err := strconv.Atoi(number); err != nil {
+				return fmt.Errorf("invalid coverage record %q: %w", line, err)
+			}
 		}
 		name := strings.ReplaceAll(match[1], `\`, "/")
 		relative := strings.TrimPrefix(name, modulePath+"/")

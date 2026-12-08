@@ -62,6 +62,7 @@ func TestFilterProfilePreservesModesAndRepeatedRecords(t *testing.T) {
 func TestWriteProfilePreservesPreviousReportOnFailure(t *testing.T) {
 	for _, profile := range []string{
 		"", "mode: invalid\n", "mode: atomic\nbroken record\n", "mode: atomic\n",
+		"mode: atomic\nlogic.go:1.1,2.1 1 9223372036854775808\n",
 		"mode: atomic\nmissing.go:1.1,2.1 1 0\n",
 		"mode: atomic\n../outside.go:1.1,2.1 1 0\n",
 		"mode: atomic\nmissing.pb.go:1.1,2.1 1 0\n",

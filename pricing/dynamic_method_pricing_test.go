@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"math/big"
 	"net"
@@ -40,10 +41,15 @@ type pricingInputStream struct {
 	grpc.ServerStream
 	ctx  context.Context
 	data []byte
+	read bool
 }
 
 func (s *pricingInputStream) Context() context.Context { return s.ctx }
 func (s *pricingInputStream) RecvMsg(message any) error {
+	if s.read {
+		return io.EOF
+	}
+	s.read = true
 	message.(*codec.GrpcFrame).Data = s.data
 	return nil
 }

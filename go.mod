@@ -1,6 +1,6 @@
 module github.com/singnet/snet-daemon/v6
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/bufbuild/protocompile v0.14.1

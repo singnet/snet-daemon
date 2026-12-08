@@ -84,7 +84,7 @@ func Test_customJWTokenClaimsImpl_CreateToken(t *testing.T) {
 	time.Sleep(time.Second * 5)
 	assert.Nil(t, err)
 	_, err = tokenImpl.VerifyToken(token, "any struct")
-	assert.Equal(t, "token has invalid claims: token is expired", err.Error())
+	assert.ErrorContains(t, err, "token has invalid claims: token is expired")
 }
 
 func Test_customJWTokenClaimsImpl_checkJwtTokenClaims(t *testing.T) {

@@ -126,7 +126,7 @@ func callRegisterService(daemonID string, serviceURL string) (status bool) {
 	req.Header.Set("Access-Token", daemonID)
 
 	// sending the post request
-	client := &http.Client{}
+	client := &http.Client{Timeout: 10 * time.Second}
 	response, err := client.Do(req)
 	if err != nil {
 		zap.L().Info("unable to reach registration service", zap.Error(err))

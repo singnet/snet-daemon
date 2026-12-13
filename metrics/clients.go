@@ -52,9 +52,11 @@ func callGrpcServiceHeartbeat(serviceUrl string) (grpc_health_v1.HealthCheckResp
 	return resp.Status, nil
 }
 
+var heartbeatHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 // callHTTPServiceHeartbeat calls the service heartbeat and relay the message to daemon (HTTP client for heartbeat)
 func callHTTPServiceHeartbeat(serviceURL string) ([]byte, error) {
-	response, err := http.Get(serviceURL)
+	response, err := heartbeatHTTPClient.Get(serviceURL)
 	if err != nil {
 		zap.L().Info("the service request failed with an error", zap.Error(err))
 		return nil, err

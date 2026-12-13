@@ -93,7 +93,7 @@ func sendRequest(json []byte, serviceURL string, commonStats *CommonStats, curre
 	commonStats.ServiceID = config.GetString(config.ServiceId)
 	commonStats.OrganizationID = config.GetString(config.OrganizationId)
 
-	client := &http.Client{}
+	client := &http.Client{Timeout: 10 * time.Second}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Daemonid", GetDaemonID())
 	req.Header.Set("X-Token", daemonAuthorizationToken)

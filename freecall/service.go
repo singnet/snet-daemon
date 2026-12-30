@@ -158,15 +158,13 @@ func (transaction *userTransaction) Commit() error {
 		}
 	}(transaction)
 
-	IncrementCallCount(transaction.User())
-	err := transaction.service.storage.Put(
-		transaction.freeCallUserKey,
-		transaction.User(),
-	)
+	user, err := transaction.service.storage.AddCall(transaction.freeCallUserKey, transaction.User())
 	if err != nil {
 		zap.L().Error("Unable to store new transaction free call user state")
 		return errs.NewPaymentError(errs.Internal, "unable to store new transaction free call user state")
 	}
+
+	transaction.freeCallUser = user
 
 	zap.L().Debug("Free Call Payment completed")
 	return nil

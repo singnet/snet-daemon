@@ -18,8 +18,8 @@ protobuf registry. `go generate` always runs commands in the package's source
 directory, regardless of the caller's working directory.
 
 Existing data uses `/free-call-user/storage` and locks use `/freecall/lock`.
-Their keys, gob field names, and lock values are unchanged; no storage migration
-is required. Compatibility tests exercise both the original protobuf schema and
+Their keys and gob field names are unchanged; no storage migration is required.
+Lock values are described in [payment channel locks](../escrow/README.md#channel-locks). Compatibility tests exercise both the original protobuf schema and
 records encoded with the original `FreeCallUserData` layout.
 
 ## Configuration and quotas

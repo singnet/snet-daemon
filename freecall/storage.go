@@ -1,6 +1,7 @@
 package freecall
 
 import (
+	"errors"
 	"reflect"
 
 	"github.com/singnet/snet-daemon/v6/storage"
@@ -48,6 +49,33 @@ func (storage *UserStorage) GetAll() (states []*UserData, err error) {
 
 func (storage *UserStorage) Put(key *UserKey, state *UserData) (err error) {
 	return storage.delegate.Put(key, state)
+}
+
+// AddCall adds one call to the stored usage and returns the result. It keeps calls
+// that other requests have added since user was read. user is stored if there is no
+// usage yet.
+func (storage *UserStorage) AddCall(key *UserKey, user *UserData) (updated *UserData, err error) {
+	ok, err := storage.delegate.ExecuteTransaction(addCallRequest(key, user, &updated))
+	if err == nil && !ok {
+		err = errors.New("free call usage is being changed by other requests")
+	}
+	return updated, err
+}
+
+func addCallRequest(key *UserKey, user *UserData, updated **UserData) storage.TypedCASRequest {
+	return storage.TypedCASRequest{
+		RetryTillSuccessOrError: true,
+		ConditionKeys:           []any{key},
+		Update: func(current []storage.TypedKeyValueData) ([]storage.TypedKeyValueData, bool, error) {
+			next := *user
+			if current[0].Present {
+				next.FreeCallsMade = current[0].Value.(*UserData).FreeCallsMade
+			}
+			IncrementCallCount(&next)
+			*updated = &next
+			return []storage.TypedKeyValueData{{Key: key, Value: &next, Present: true}}, true, nil
+		},
+	}
 }
 
 func (storage *UserStorage) PutIfAbsent(key *UserKey, state *UserData) (ok bool, err error) {

@@ -145,6 +145,21 @@ func (g *grpcHandler) getConnection(endpoint string) (conn *grpc.ClientConn) {
 	return conn
 }
 
+// connectionHeaders apply only to one HTTP/1.1 connection. HTTP/2 forbids them
+// (RFC 9113, section 8.2.2), so a gRPC backend can reject a call that has them.
+var connectionHeaders = []string{"connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"}
+
+// backendMetadata returns a copy of the caller's metadata that can be sent to a
+// gRPC backend. Browsers and reverse proxies add connection headers to gRPC-Web
+// calls over HTTP/1.1.
+func backendMetadata(md metadata.MD) metadata.MD {
+	md = md.Copy()
+	for _, header := range connectionHeaders {
+		md.Delete(header)
+	}
+	return md
+}
+
 /*
 Modified from https://github.com/mwitkow/grpc-proxy/blob/67591eb23c48346a480470e462289835d96f70da/proxy/handler.go#L61
 Original Copyright 2017 Michal Witkowski. All Rights Reserved. See LICENSE-GRPC-PROXY for licensing terms.
@@ -164,7 +179,7 @@ func (g *grpcHandler) grpcToGRPC(srv any, inStream grpc.ServerStream) error {
 
 	outCtx, outCancel := withDefaultTimeout(inCtx, g.timeout)
 	defer outCancel()
-	outCtx = metadata.NewOutgoingContext(outCtx, md.Copy())
+	outCtx = metadata.NewOutgoingContext(outCtx, backendMetadata(md))
 
 	isModelTraining := g.serviceMetaData.IsModelTraining(method)
 	outStream, err := g.GrpcConn(isModelTraining).NewStream(outCtx, grpcDesc, method, grpc.CallContentSubtype(g.enc))

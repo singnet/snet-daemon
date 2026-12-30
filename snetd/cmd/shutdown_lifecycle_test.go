@@ -31,7 +31,7 @@ type delayedShutdownUnlock struct {
 }
 
 func (s *delayedShutdownUnlock) CompareAndSwap(key, previous, next string) (bool, error) {
-	if previous == "locked" && next == "unlocked" {
+	if strings.HasPrefix(previous, "locked:") && next == "unlocked" {
 		s.once.Do(func() { close(s.started) })
 		<-s.release
 	}
@@ -79,6 +79,46 @@ func TestDaemonShutdownDeadlineWaitsForPaymentCleanup(t *testing.T) {
 	waitShutdown(t, stopped, "shutdown after payment cleanup")
 	require.Error(t, <-callDone)
 	assertShutdownChannel(t, observer, false, 0)
+}
+
+type failingShutdownUnlock struct {
+	storage.AtomicStorage
+	failed atomic.Bool
+}
+
+func (s *failingShutdownUnlock) CompareAndSwap(key, previous, next string) (bool, error) {
+	if next == "unlocked" && s.failed.CompareAndSwap(false, true) {
+		return false, context.DeadlineExceeded
+	}
+	return s.AtomicStorage.CompareAndSwap(key, previous, next)
+}
+
+func TestDaemonShutdownRecoversPaymentLock(t *testing.T) {
+	endpoint := shutdownEtcd(t)
+	backend, _, unblock := shutdownBackend(t, "success")
+	unblock()
+	components := shutdownEtcdComponents(t, backend, endpoint, t.Name())
+	flaky := &failingShutdownUnlock{AtomicStorage: components.atomicStorage}
+	components.atomicStorage = flaky
+	seedShutdownChannel(t, components)
+	observerClient, err := etcddb.NewEtcdClientFromVip(config.Vip(), components.OrganizationMetaData())
+	require.NoError(t, err)
+	observer := &Components{serviceMetadata: components.serviceMetadata, organizationMetaData: components.organizationMetaData,
+		atomicStorage: storage.NewPrefixedAtomicStorage(observerClient, t.Name()), etcdClient: observerClient}
+	t.Cleanup(observer.Close)
+	d, err := newDaemon(components)
+	require.NoError(t, err)
+	d.start()
+	t.Cleanup(d.stop)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, shutdownCall(shutdownPaymentContext(t, ctx, 1), shutdownClient(t, d.lis.Addr().String())))
+	d.stop()
+	require.True(t, flaky.failed.Load(), "the first unlock must fail in this test")
+	components.Background().Cancel()
+	components.Background().Wait()
+	assertShutdownChannel(t, observer, false, 1)
+	components.Close()
 }
 
 func assertShutdownPortReleased(t *testing.T, address string) {
@@ -163,7 +203,11 @@ func shutdownWebCall(t *testing.T, client *http.Client, address string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	md, _ := metadata.FromOutgoingContext(shutdownPaymentContext(t, ctx, 1))
+	return shutdownWebCallContext(shutdownPaymentContext(t, ctx, 1), client, address)
+}
+
+func shutdownWebCallContext(ctx context.Context, client *http.Client, address string) error {
+	md, _ := metadata.FromOutgoingContext(ctx)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address+shutdownMethod, bytes.NewReader(make([]byte, 5)))
 	if err != nil {
 		return err

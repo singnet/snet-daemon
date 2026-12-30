@@ -314,7 +314,7 @@ func (components *Components) PaymentChannelService() escrow.PaymentChannelServi
 		escrow.NewPaymentChannelStorage(components.MPESpecificStorage()),
 		components.PaymentStorage(),
 		escrow.NewBlockchainChannelReader(components.Blockchain(), config.Vip(), components.OrganizationMetaData()),
-		storage.NewLocker(components.LockerStorage()),
+		storage.NewLockerWithBackground(components.LockerStorage(), components.Background()),
 		escrow.NewChannelPaymentValidator(components.Blockchain(), components.OrganizationMetaData()), func() [32]byte {
 			return components.OrganizationMetaData().GetGroupId()
 		},
@@ -330,7 +330,7 @@ func (components *Components) FreeCallUserService() freecall.UserService {
 
 	components.freeCallUserService = freecall.NewUserService(
 		components.FreeCallUserStorage(),
-		storage.NewLocker(components.FreeCallLockerStorage()),
+		storage.NewLockerWithBackground(components.FreeCallLockerStorage(), components.Background()),
 		func() ([32]byte, error) {
 			s := components.OrganizationMetaData().GetGroupId()
 			return s, nil

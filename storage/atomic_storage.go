@@ -47,6 +47,11 @@ type KeyValueData struct {
 	Key     string
 	Value   string
 	Present bool
+	// Leased asks the storage to remove an updated value when the daemon that has
+	// written it stops or loses contact with the storage. The next update of the
+	// key without Leased makes the value permanent again. In-memory storage doesn't
+	// outlive the daemon and ignores it.
+	Leased bool
 }
 
 // PrefixedAtomicStorage is a decorator for atomic storage that adds a prefix to
@@ -185,6 +190,9 @@ type TypedAtomicStorage interface {
 	// Delete removes value by key
 	Delete(key any) (err error)
 	ExecuteTransaction(request TypedCASRequest) (ok bool, err error)
+	// ExecuteLockedTransaction executes a transaction on values that the lock
+	// protects. See Lock.ExecuteTransaction.
+	ExecuteLockedTransaction(lock Lock, request TypedCASRequest) (ok bool, err error)
 }
 
 type TypedTransaction interface {
@@ -380,6 +388,22 @@ func findKeyValueByKey(data []KeyValueData, key string) (*KeyValueData, bool) {
 }
 
 func (storage *TypedAtomicStorageImpl) ExecuteTransaction(request TypedCASRequest) (ok bool, err error) {
+	storageRequest, err := storage.convertRequest(request)
+	if err != nil {
+		return false, err
+	}
+	return storage.atomicStorage.ExecuteTransaction(storageRequest)
+}
+
+func (storage *TypedAtomicStorageImpl) ExecuteLockedTransaction(lock Lock, request TypedCASRequest) (ok bool, err error) {
+	storageRequest, err := storage.convertRequest(request)
+	if err != nil {
+		return false, err
+	}
+	return lock.ExecuteTransaction(storage.atomicStorage, storageRequest)
+}
+
+func (storage *TypedAtomicStorageImpl) convertRequest(request TypedCASRequest) (CASRequest, error) {
 	updateFunction := func(conditionValues []KeyValueData) (update []KeyValueData, ok bool, err error) {
 		typedValues, err := storage.convertKeyValueDataToTyped(request.ConditionKeys, conditionValues)
 		if err != nil {
@@ -394,14 +418,13 @@ func (storage *TypedAtomicStorageImpl) ExecuteTransaction(request TypedCASReques
 	}
 	conditionKeysString, err := storage.convertTypedKeyToString(request.ConditionKeys)
 	if err != nil {
-		return false, err
+		return CASRequest{}, err
 	}
-	storageRequest := CASRequest{
+	return CASRequest{
 		RetryTillSuccessOrError: request.RetryTillSuccessOrError,
 		Update:                  updateFunction,
 		ConditionKeys:           conditionKeysString,
-	}
-	return storage.atomicStorage.ExecuteTransaction(storageRequest)
+	}, nil
 }
 
 func (storage *TypedAtomicStorageImpl) convertTypedKeyToString(typedKeys []any) (stringKeys []string, err error) {

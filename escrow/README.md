@@ -91,6 +91,27 @@ See [validation.go](validation.go) and the
 headers and tokens, use the [free-call guide](../freecall/README.md); the old
 separate `snet-free-call-token-expiry-block` header is not used.
 
+## Channel locks
+
+A paid call or a claim locks its channel, so that daemons which share etcd don't
+process two payments from one channel at the same time. Free calls lock the user
+in the same way. A lock is released automatically:
+
+- If etcd doesn't confirm that a lock was acquired or released, the daemon
+  retries in the background until the state of the lock is known.
+- If a daemon crashes or loses contact with etcd, etcd removes its locks after
+  60 seconds.
+
+A daemon can therefore lose a lock while it is still working. When the call
+finishes, the daemon stores the payment only if nobody else holds the lock and the
+authorized payment hasn't changed since the call started.
+
+An acquired lock has the value `locked:<token>`, where the token is unique to the
+acquisition. Daemons before this change use the value `locked`. Both can share an
+etcd cluster, but a `locked` value never expires, because an earlier daemon might
+still be using it. Release it with `snetd channel --unlock <channel ID>` or
+`snetd freecall unlock` if its daemon has crashed.
+
 ## Provider claims
 
 [control_service.proto](control_service.proto) exposes

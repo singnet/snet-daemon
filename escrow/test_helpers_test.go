@@ -43,6 +43,13 @@ func (f *failingStorage) PutIfAbsent(key, value string) (ok bool, err error) {
 	return f.MemoryStorage.PutIfAbsent(key, value)
 }
 
+func (f *failingStorage) ExecuteTransaction(request storage.CASRequest) (ok bool, err error) {
+	if f.putErr != nil {
+		return false, f.putErr
+	}
+	return f.MemoryStorage.ExecuteTransaction(request)
+}
+
 func (f *failingStorage) CompareAndSwap(key, prevValue, newValue string) (ok bool, err error) {
 	if f.casErr != nil {
 		return false, f.casErr

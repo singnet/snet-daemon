@@ -19,6 +19,10 @@ func (l *recordingLock) Unlock() error {
 	return l.err
 }
 
+func (l *recordingLock) ExecuteTransaction(store storage.AtomicStorage, request storage.CASRequest) (bool, error) {
+	return store.ExecuteTransaction(request)
+}
+
 type lockerFunc func(string) (storage.Lock, bool, error)
 
 func (f lockerFunc) Lock(name string) (storage.Lock, bool, error) { return f(name) }

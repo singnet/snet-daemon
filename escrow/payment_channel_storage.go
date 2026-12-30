@@ -1,6 +1,8 @@
 package escrow
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -56,6 +58,55 @@ func (storage *PaymentChannelStorage) GetAll() (states []*PaymentChannelData, er
 // Put stores channel state, replacing any value under the same channel ID.
 func (storage *PaymentChannelStorage) Put(key *PaymentChannelKey, state *PaymentChannelData) (err error) {
 	return storage.delegate.Put(key, state)
+}
+
+// PutLocked replaces the channel state that was read under the given lock. prev is
+// nil if the channel wasn't stored. PutLocked returns an error and changes nothing
+// if another request has taken over the lock, or has changed the authorized
+// payment since prev was read.
+func (storage *PaymentChannelStorage) PutLocked(lock storage.Lock, key *PaymentChannelKey, prev, state *PaymentChannelData) error {
+	ok, err := storage.delegate.ExecuteLockedTransaction(lock, putLockedRequest(key, prev, state))
+	if err == nil && !ok {
+		return errChannelChanged
+	}
+	return err
+}
+
+func putLockedRequest(key *PaymentChannelKey, prev, state *PaymentChannelData) storage.TypedCASRequest {
+	return storage.TypedCASRequest{
+		RetryTillSuccessOrError: true,
+		ConditionKeys:           []any{key},
+		Update: func(current []storage.TypedKeyValueData) ([]storage.TypedKeyValueData, bool, error) {
+			var stored *PaymentChannelData
+			if current[0].Present {
+				stored = current[0].Value.(*PaymentChannelData)
+			}
+			if !samePaymentState(prev, stored) {
+				return nil, false, errChannelChanged
+			}
+			return []storage.TypedKeyValueData{{Key: key, Value: state, Present: true}}, true, nil
+		},
+	}
+}
+
+var errChannelChanged = errors.New("payment channel has been changed by another request")
+
+// samePaymentState compares the parts of the channel state that payments and
+// claims change. It doesn't compare encoded values, because the encoding of the
+// same state can differ between daemons.
+func samePaymentState(a, b *PaymentChannelData) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameInt(a.Nonce, b.Nonce) && sameInt(a.AuthorizedAmount, b.AuthorizedAmount) &&
+		bytes.Equal(a.Signature, b.Signature)
+}
+
+func sameInt(a, b *big.Int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Cmp(b) == 0
 }
 
 // PutIfAbsent stores channel state only if no value exists under its key.

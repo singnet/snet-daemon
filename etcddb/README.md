@@ -165,6 +165,10 @@ Lease sessions for `NewMutex` are created on demand. The initial lease grant use
 `request_timeout`, while session keepalive follows the client's lifetime. Closing
 the client cancels a pending lease grant and stops the TLS certificate monitor.
 
+Payment channel and free call locks use a second session, with a lease of 60
+seconds. etcd removes them when the daemon stops renewing the lease. See
+[channel locks](../escrow/README.md#channel-locks).
+
 API startup does not establish that payment storage is ready. While the cluster
 is unreachable or lacks quorum, storage operations can fail. The existing
 heartbeat is not an etcd readiness check.

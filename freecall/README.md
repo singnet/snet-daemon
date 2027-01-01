@@ -18,8 +18,8 @@ protobuf registry. `go generate` always runs commands in the package's source
 directory, regardless of the caller's working directory.
 
 Existing data uses `/free-call-user/storage` and locks use `/freecall/lock`.
-Their keys, gob field names, and lock values are unchanged; no storage migration
-is required. Compatibility tests exercise both the original protobuf schema and
+Their keys and gob field names are unchanged; no storage migration is required.
+Lock values are described in [payment channel locks](../escrow/README.md#channel-locks). Compatibility tests exercise both the original protobuf schema and
 records encoded with the original `FreeCallUserData` layout.
 
 ## Configuration and quotas
@@ -43,6 +43,21 @@ For trusted callers, the quota lookup uses the signer's address, while usage is
 tracked separately for each address/user-ID/organization/service/group identity.
 These are usage allowances, not per-minute rate limits. Unlimited availability
 is represented by the current state RPC as `99999999`.
+
+Before a limited call starts, the daemon checks the allowance and reserves the call
+in one storage transaction. Finished and reserved calls together can't exceed the
+quota, even if calls overlap because a user lock was lost. A successful call
+replaces its reservation with a counted one, and a failed call returns it. If the
+storage is unavailable at that moment, the daemon retries in the background.
+`GetFreeCallsAvailable` subtracts reserved calls too.
+
+A reservation has no expiry, because an expired one would allow the quota to be
+exceeded while its call is still running. It therefore stays behind if a daemon
+crashes during a call, or if a daemon is stopped while it can't reach the storage,
+even if the call has failed. The user then has one free call less, until
+`snetd freecall reset` resets the usage and the reservations. Reservations are stored
+under `/free-call-user/reservations`. Earlier daemons ignore them, so the quota is
+strict only when all daemons of the group have been updated.
 
 ## Tokens and requests
 

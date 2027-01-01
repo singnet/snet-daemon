@@ -134,7 +134,8 @@ func (command *freeCallUserUnLockCommand) unlockFreeCallUser() (err error) {
 }
 
 // resetUserForFreeCalls sets the persisted usage count to zero for this
-// address/user ID and organization/service/group. It does not acquire or remove a lock.
+// address/user ID and organization/service/group, and removes reservations that a
+// crashed daemon has left. It does not acquire or remove a lock.
 func (command *freeCallUserResetCountCommand) resetUserForFreeCalls() (err error) {
 	key := &freecall.UserKey{}
 	key.UserId = command.userID
@@ -144,6 +145,12 @@ func (command *freeCallUserResetCountCommand) resetUserForFreeCalls() (err error
 	key.GroupID = command.orgMetadata.GetGroupIdString()
 	// check whether the key exists or not
 	_, ok, err := command.userStorage.Get(key)
+	if err == nil && !ok {
+		// The first call of a user may have been interrupted by a crash.
+		var reserved int
+		reserved, err = command.userStorage.Reserved(key)
+		ok = reserved > 0
+	}
 	if !ok {
 		fmt.Printf("Error: Free Call user %s is not found\n", key.String())
 		return
@@ -152,7 +159,7 @@ func (command *freeCallUserResetCountCommand) resetUserForFreeCalls() (err error
 	updatedData.OrganizationId = key.OrganizationId
 	updatedData.ServiceId = key.ServiceId
 	updatedData.GroupID = key.GroupID
-	err = command.userStorage.Put(key, updatedData)
+	err = command.userStorage.Reset(key, updatedData)
 	if err != nil {
 		fmt.Printf("Error: Unable to reset the user -%s\n", key.String())
 		return

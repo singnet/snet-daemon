@@ -43,6 +43,13 @@ func (h *lockingPaymentChannelService) PaymentChannelFromBlockChain(key *Payment
 }
 
 func (h *lockingPaymentChannelService) PaymentChannel(key *PaymentChannelKey) (channel *PaymentChannelData, ok bool, err error) {
+	channel, _, ok, err = h.readChannel(key)
+	return
+}
+
+// readChannel returns the channel state merged with the blockchain, and the state
+// from the storage. storageChannel is nil if the channel isn't stored.
+func (h *lockingPaymentChannelService) readChannel(key *PaymentChannelKey) (channel, storageChannel *PaymentChannelData, ok bool, err error) {
 	storageChannel, storageOk, err := h.storage.Get(key)
 	if err != nil {
 		return
@@ -56,16 +63,16 @@ func (h *lockingPaymentChannelService) PaymentChannel(key *PaymentChannelKey) (c
 		if blockchainChannel != nil {
 			blockChainGroupID := h.replicaGroupID()
 			if err = h.verifyGroupId(blockChainGroupID, blockchainChannel.GroupID); err != nil {
-				return nil, false, err
+				return nil, nil, false, err
 			}
 		}
-		return blockchainChannel, blockchainOk, err
+		return blockchainChannel, nil, blockchainOk, err
 	}
 	if err != nil || !blockchainOk {
-		return storageChannel, storageOk, nil
+		return storageChannel, storageChannel, storageOk, nil
 	}
 
-	return MergeStorageAndBlockchainChannelState(storageChannel, blockchainChannel), true, nil
+	return MergeStorageAndBlockchainChannelState(storageChannel, blockchainChannel), storageChannel, true, nil
 }
 
 // verifyGroupId rejects channels assigned to a different replica group.
@@ -124,7 +131,7 @@ func (h *lockingPaymentChannelService) StartClaim(key *PaymentChannelKey, update
 	nextChannel := *channel
 	update(&nextChannel)
 
-	err = h.storage.Put(key, &nextChannel)
+	err = h.storage.PutLocked(lock, key, channel, &nextChannel)
 	if err != nil {
 		return nil, fmt.Errorf("Channel storage error: %v", err)
 	}
@@ -177,8 +184,10 @@ func getPaymentFromChannel(channel *PaymentChannelData) *Payment {
 type paymentTransaction struct {
 	payment Payment
 	channel *PaymentChannelData
-	service *lockingPaymentChannelService
-	lock    storage.Lock
+	// storedChannel is the stored state that the payment was validated against.
+	storedChannel *PaymentChannelData
+	service       *lockingPaymentChannelService
+	lock          storage.Lock
 }
 
 func (payment *paymentTransaction) GetSender() common.Address {
@@ -215,7 +224,7 @@ func (h *lockingPaymentChannelService) StartPaymentTransaction(payment *Payment)
 		}
 	}(lock)
 
-	channel, ok, err := h.PaymentChannel(channelKey)
+	channel, storedChannel, ok, err := h.readChannel(channelKey)
 	if err != nil {
 		zap.L().Error("StartPaymentTransaction, unable to get channel!", zap.Error(err), zap.Any("channelKey", channelKey))
 		return nil, NewPaymentError(Internal, "payment channel error: %s", err.Error())
@@ -231,10 +240,11 @@ func (h *lockingPaymentChannelService) StartPaymentTransaction(payment *Payment)
 	}
 
 	return &paymentTransaction{
-		payment: *payment,
-		channel: channel,
-		lock:    lock,
-		service: h,
+		payment:       *payment,
+		channel:       channel,
+		storedChannel: storedChannel,
+		lock:          lock,
+		service:       h,
 	}, nil
 }
 
@@ -249,8 +259,10 @@ func (payment *paymentTransaction) Commit() error {
 		}
 	}(payment)
 
-	err := payment.service.storage.Put(
+	err := payment.service.storage.PutLocked(
+		payment.lock,
 		&PaymentChannelKey{ID: payment.payment.ChannelID},
+		payment.storedChannel,
 		&PaymentChannelData{
 			ChannelID:        payment.channel.ChannelID,
 			Nonce:            payment.channel.Nonce,

@@ -91,6 +91,39 @@ See [validation.go](validation.go) and the
 headers and tokens, use the [free-call guide](../freecall/README.md); the old
 separate `snet-free-call-token-expiry-block` header is not used.
 
+## Channel locks
+
+A paid call or a claim locks its channel, so that daemons which share etcd don't
+process two payments from one channel at the same time. Free calls lock the user
+in the same way. A lock is released automatically:
+
+- If etcd doesn't confirm that a lock was acquired or released, the daemon
+  retries in the background until the state of the lock is known.
+- If a daemon crashes or loses contact with etcd, etcd removes its locks after
+  60 seconds.
+
+The recovery makes one attempt at a time and waits up to 5 seconds after a failed
+one. A new request for a lock that is being recovered uses that recovery instead of
+adding another one, and is refused if it doesn't succeed. While 1024 changes are
+unconfirmed, the daemon refuses requests for other locks. This includes changes that
+are being made, so a burst of more than 1024 simultaneous requests is limited as well.
+Only calls that are already running can exceed this number, because they must be able
+to release what they hold.
+
+After a shutdown has begun, the recovery gets at most 5 more seconds in total. If
+etcd doesn't respond in that time, it removes the remaining locks when their lease
+expires.
+
+A daemon can therefore lose a lock while it is still working. When the call
+finishes, the daemon stores the payment only if nobody else holds the lock and the
+authorized payment hasn't changed since the call started.
+
+An acquired lock has the value `locked:<token>`, where the token is unique to the
+acquisition. Daemons before this change use the value `locked`. Both can share an
+etcd cluster, but a `locked` value never expires, because an earlier daemon might
+still be using it. Release it with `snetd channel --unlock <channel ID>` or
+`snetd freecall unlock` if its daemon has crashed.
+
 ## Provider claims
 
 [control_service.proto](control_service.proto) exposes

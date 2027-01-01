@@ -57,6 +57,10 @@ func (l *recordingLock) Unlock() error {
 	return l.err
 }
 
+func (l *recordingLock) ExecuteTransaction(store storage.AtomicStorage, request storage.CASRequest) (bool, error) {
+	return store.ExecuteTransaction(request)
+}
+
 func TestRejectedTransactionAttemptsUnlock(t *testing.T) {
 	f := newAuthFixture(t)
 	users := NewUserStorage(storage.NewMemStorage())

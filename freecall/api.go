@@ -74,7 +74,12 @@ type UserData struct {
 	OrganizationId string
 	ServiceId      string
 	GroupID        string
+
+	// reserved counts calls in progress. It isn't persisted with the usage.
+	reserved int
 }
+
+func (data *UserData) used() int { return data.FreeCallsMade + data.reserved }
 
 func (data *UserData) String() string {
 	return fmt.Sprintf("{Addr:%v (id:%v) has made %v free calls for org_id=%v, service_id=%v, group_id=%v }", data.Address, data.UserID,
@@ -95,23 +100,25 @@ type UserService interface {
 	// ListUsers returns persisted usage records under the configured storage scope.
 	ListUsers() (freeCallUsers []*UserData, err error)
 
-	// StartTransaction checks the usage snapshot against the configured quota
-	// and returns a handle holding the user lock until Commit or Rollback.
+	// StartTransaction reserves one call of the configured quota and returns a
+	// handle holding the user lock and the reservation until Commit or Rollback.
 	// Payment authentication is the caller's responsibility.
 	StartTransaction(payment *Payment) (transaction Transaction, err error)
 }
 
-// Transaction holds a user lock that Commit or Rollback attempts to release.
-// Call exactly one completion method. Unlock failures are logged, not returned.
+// Transaction holds a user lock and a reserved call that Commit or Rollback attempts
+// to release. Call exactly one completion method. Unlock failures are logged, not
+// returned, and retried in the background.
 type Transaction interface {
 	// User returns the usage snapshot associated with this transaction.
 	User() *UserData
 
 	// Commit increments and persists the usage counter after a successful call.
-	// It attempts to unlock even if writing the counter fails.
+	// If writing the counter fails, a limited call stays reserved and is counted
+	// when the storage is available again. Commit attempts to unlock in any case.
 	Commit() error
 
-	// Rollback attempts to unlock without persisting an increment.
+	// Rollback returns the reserved call and attempts to unlock.
 	Rollback() error
 }
 

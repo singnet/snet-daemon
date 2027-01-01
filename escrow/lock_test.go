@@ -15,3 +15,7 @@ type lockMock struct {
 func (mock *lockMock) Unlock() (err error) {
 	return nil
 }
+
+func (mock *lockMock) ExecuteTransaction(store storage.AtomicStorage, request storage.CASRequest) (ok bool, err error) {
+	return store.ExecuteTransaction(request)
+}

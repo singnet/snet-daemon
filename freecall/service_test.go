@@ -138,6 +138,16 @@ func (f *failingStorage) PutIfAbsent(key, value string) (ok bool, err error) {
 	return f.MemoryStorage.PutIfAbsent(key, value)
 }
 
+func (f *failingStorage) ExecuteTransaction(request storage.CASRequest) (ok bool, err error) {
+	if f.getErr != nil {
+		return false, f.getErr
+	}
+	if f.putErr != nil {
+		return false, f.putErr
+	}
+	return f.MemoryStorage.ExecuteTransaction(request)
+}
+
 func (f *failingStorage) CompareAndSwap(key, prevValue, newValue string) (ok bool, err error) {
 	if f.casErr != nil {
 		return false, f.casErr
@@ -151,6 +161,10 @@ type mockLock struct {
 
 func (l mockLock) Unlock() error {
 	return l.unlockErr
+}
+
+func (l mockLock) ExecuteTransaction(store storage.AtomicStorage, request storage.CASRequest) (bool, error) {
+	return store.ExecuteTransaction(request)
 }
 
 type mockLocker struct {
@@ -276,7 +290,7 @@ func TestStartFreeCallUserTransaction_GroupIDReaderError(t *testing.T) {
 
 func TestStartFreeCallUserTransaction_FreeCallUserStorageError(t *testing.T) {
 	faulty := &failingStorage{MemoryStorage: storage.NewMemStorage(), getErr: errors.New("storage get error")}
-	service := coverageService(t, faulty, storage.NewLocker(faulty))
+	service := coverageService(t, faulty, storage.NewLocker(storage.NewMemStorage()))
 
 	transaction, err := service.StartTransaction(coveragePayment())
 	assert.Nil(t, transaction)
@@ -417,6 +431,28 @@ func TestFreeCallTransaction_Commit(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, again)
 	require.NoError(t, again.Rollback())
+}
+
+// A lock can expire during a network outage, so two calls can overlap.
+func TestFreeCallTransaction_OverlappingCommitsAreCounted(t *testing.T) {
+	mem := storage.NewMemStorage()
+	locks := storage.NewPrefixedAtomicStorage(mem, "/freecall/lock")
+	userStorage := NewUserStorage(mem)
+	service := NewUserService(userStorage, storage.NewLocker(locks), coverageGroupIDReader, coverageMetadata(t))
+	userKey := putCoverageUser(t, service, userStorage, 3)
+
+	first, err := service.StartTransaction(coveragePayment())
+	require.NoError(t, err)
+	require.NoError(t, locks.Delete(userKey.String()))
+	second, err := service.StartTransaction(coveragePayment())
+	require.NoError(t, err)
+	require.NoError(t, second.Commit())
+	require.NoError(t, first.Commit())
+
+	stored, _, err := userStorage.Get(userKey)
+	require.NoError(t, err)
+	assert.Equal(t, 5, stored.FreeCallsMade)
+	assert.Equal(t, 5, first.User().FreeCallsMade)
 }
 
 func TestFreeCallTransaction_CommitStorageError(t *testing.T) {

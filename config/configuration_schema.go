@@ -82,10 +82,15 @@ func GetConfigurationSchema() ([]ConfigurationDetails, error) {
 	for _, key := range defaultConfigSchema.AllKeys() {
 		//Find out if the given key is the key of a Leaf or not.
 		if isLeaf, leafKey := isLeafNodeKey(key); isLeaf {
-			configurationDetailsJSON, _ := ConvertStructToJSON(defaultConfigSchema.Get(leafKey))
+			configurationDetailsJSON, err := ConvertStructToJSON(defaultConfigSchema.Get(leafKey))
+			if err != nil {
+				return nil, err
+			}
 			configDetails := &ConfigurationDetails{}
 			configDetails.Name = leafKey
-			_ = json.Unmarshal(configurationDetailsJSON, configDetails)
+			if err := json.Unmarshal(configurationDetailsJSON, configDetails); err != nil {
+				return nil, err
+			}
 			allConfigurations = append(allConfigurations, *configDetails)
 		}
 	}

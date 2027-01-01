@@ -44,6 +44,21 @@ tracked separately for each address/user-ID/organization/service/group identity.
 These are usage allowances, not per-minute rate limits. Unlimited availability
 is represented by the current state RPC as `99999999`.
 
+Before a limited call starts, the daemon checks the allowance and reserves the call
+in one storage transaction. Finished and reserved calls together can't exceed the
+quota, even if calls overlap because a user lock was lost. A successful call
+replaces its reservation with a counted one, and a failed call returns it. If the
+storage is unavailable at that moment, the daemon retries in the background.
+`GetFreeCallsAvailable` subtracts reserved calls too.
+
+A reservation has no expiry, because an expired one would allow the quota to be
+exceeded while its call is still running. It therefore stays behind if a daemon
+crashes during a call, or if a daemon is stopped while it can't reach the storage,
+even if the call has failed. The user then has one free call less, until
+`snetd freecall reset` resets the usage and the reservations. Reservations are stored
+under `/free-call-user/reservations`. Earlier daemons ignore them, so the quota is
+strict only when all daemons of the group have been updated.
+
 ## Tokens and requests
 
 Use [state_service.proto](state_service.proto) for `GetFreeCallToken` and

@@ -139,6 +139,9 @@ func (f *failingStorage) PutIfAbsent(key, value string) (ok bool, err error) {
 }
 
 func (f *failingStorage) ExecuteTransaction(request storage.CASRequest) (ok bool, err error) {
+	if f.getErr != nil {
+		return false, f.getErr
+	}
 	if f.putErr != nil {
 		return false, f.putErr
 	}
@@ -287,7 +290,7 @@ func TestStartFreeCallUserTransaction_GroupIDReaderError(t *testing.T) {
 
 func TestStartFreeCallUserTransaction_FreeCallUserStorageError(t *testing.T) {
 	faulty := &failingStorage{MemoryStorage: storage.NewMemStorage(), getErr: errors.New("storage get error")}
-	service := coverageService(t, faulty, storage.NewLocker(faulty))
+	service := coverageService(t, faulty, storage.NewLocker(storage.NewMemStorage()))
 
 	transaction, err := service.StartTransaction(coveragePayment())
 	assert.Nil(t, transaction)

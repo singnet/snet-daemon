@@ -154,9 +154,10 @@ func (service *StateService) verify(payment *Payment) (err error) {
 	return nil
 }
 
-// checkForFreeCalls subtracts committed usage from the per-address override or
-// metadata quota, clamping exhausted quotas to zero. A configured unlimited
-// override is represented by the legacy sentinel 99999999, not a finite quota.
+// checkForFreeCalls subtracts committed usage and calls in progress from the
+// per-address override or metadata quota, clamping exhausted quotas to zero. A
+// configured unlimited override is represented by the legacy sentinel 99999999,
+// not a finite quota.
 func (service *StateService) checkForFreeCalls(payment *Payment) (callsAvailable uint64, err error) {
 	// The supplied storage may be etcd or memory. User returns an unpersisted
 	// zero-count entry for an identity with no record yet.
@@ -178,13 +179,13 @@ func (service *StateService) checkForFreeCalls(payment *Payment) (callsAvailable
 	}
 
 	if freeCallsAllowed > 0 {
-		if freeCallsAllowed-data.FreeCallsMade < 0 {
+		if freeCallsAllowed-data.used() < 0 {
 			return 0, nil
 		}
-		return uint64(freeCallsAllowed - data.FreeCallsMade), err
+		return uint64(freeCallsAllowed - data.used()), err
 	}
 
-	freeCallsAllowed = service.serviceMetadata.GetFreeCallsAllowed() - data.FreeCallsMade
+	freeCallsAllowed = service.serviceMetadata.GetFreeCallsAllowed() - data.used()
 	if freeCallsAllowed < 0 {
 		return 0, nil
 	}

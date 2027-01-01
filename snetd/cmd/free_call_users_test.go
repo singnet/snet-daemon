@@ -264,6 +264,22 @@ func TestResetUserForFreeCalls(t *testing.T) {
 		assert.NoError(t, err, "reset of unknown user should not return an error")
 	})
 
+	t.Run("reset removes the reservation of a user without finished calls", func(t *testing.T) {
+		users, org := freecall.NewUserStorage(storage.NewMemStorage()), freeCallOrgMetadata(t)
+		command := &freeCallUserResetCountCommand{
+			userStorage: users, address: "0x1234", userID: "user@example.com", orgMetadata: org,
+		}
+		key := &freecall.UserKey{UserId: command.userID, Address: command.address, GroupID: org.GetGroupIdString(),
+			OrganizationId: config.GetString(config.OrganizationId), ServiceId: config.GetString(config.ServiceId)}
+		_, _, err := users.Reserve(key, "crashed", 1)
+		require.NoError(t, err)
+
+		require.NoError(t, command.Run())
+		reserved, err := users.Reserved(key)
+		require.NoError(t, err)
+		assert.Zero(t, reserved)
+	})
+
 	t.Run("reset storage error is returned", func(t *testing.T) {
 		storageErr := errors.New("storage down")
 		command := &freeCallUserResetCountCommand{

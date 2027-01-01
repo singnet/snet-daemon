@@ -336,9 +336,10 @@ func (components *Components) FreeCallUserService() freecall.UserService {
 		return components.freeCallUserService
 	}
 
-	components.freeCallUserService = freecall.NewUserService(
+	components.freeCallUserService = freecall.NewUserServiceWithRecovery(
 		components.FreeCallUserStorage(),
 		storage.NewLockerWithRecovery(components.FreeCallLockerStorage(), components.StorageRecovery()),
+		components.StorageRecovery(),
 		func() ([32]byte, error) {
 			s := components.OrganizationMetaData().GetGroupId()
 			return s, nil

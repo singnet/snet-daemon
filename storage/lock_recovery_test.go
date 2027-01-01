@@ -136,7 +136,7 @@ func TestShutdownMakesLastRecoveryAttempt(t *testing.T) {
 			store := NewMemStorage()
 			unreliable := &unreliableStorage{AtomicStorage: store}
 			background := lifecycle.New()
-			lock, ok, err := NewLockerWithBackground(unreliable, background).Lock("shared")
+			lock, ok, err := NewLockerWithRecovery(unreliable, NewRecovery(background)).Lock("shared")
 			require.NoError(t, err)
 			require.True(t, ok)
 

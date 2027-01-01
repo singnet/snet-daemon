@@ -39,6 +39,8 @@ type Components struct {
 	backgroundOnce             sync.Once
 	calls                      *lifecycle.Group
 	background                 *lifecycle.Group
+	recoveryOnce               sync.Once
+	recovery                   *storage.Recovery
 	allowedUserPaymentHandler  handler.StreamPaymentHandler
 	serviceMetadata            *blockchain.ServiceMetadata
 	blockchain                 blockchain.Processor
@@ -153,6 +155,12 @@ func (components *Components) Calls() *lifecycle.Group {
 func (components *Components) Background() *lifecycle.Group {
 	components.backgroundOnce.Do(func() { components.background = lifecycle.New() })
 	return components.background
+}
+
+// StorageRecovery is shared, so its limits apply to the whole daemon.
+func (components *Components) StorageRecovery() *storage.Recovery {
+	components.recoveryOnce.Do(func() { components.recovery = storage.NewRecovery(components.Background()) })
+	return components.recovery
 }
 
 func (components *Components) Blockchain() blockchain.Processor {
@@ -314,7 +322,7 @@ func (components *Components) PaymentChannelService() escrow.PaymentChannelServi
 		escrow.NewPaymentChannelStorage(components.MPESpecificStorage()),
 		components.PaymentStorage(),
 		escrow.NewBlockchainChannelReader(components.Blockchain(), config.Vip(), components.OrganizationMetaData()),
-		storage.NewLockerWithBackground(components.LockerStorage(), components.Background()),
+		storage.NewLockerWithRecovery(components.LockerStorage(), components.StorageRecovery()),
 		escrow.NewChannelPaymentValidator(components.Blockchain(), components.OrganizationMetaData()), func() [32]byte {
 			return components.OrganizationMetaData().GetGroupId()
 		},
@@ -330,7 +338,7 @@ func (components *Components) FreeCallUserService() freecall.UserService {
 
 	components.freeCallUserService = freecall.NewUserService(
 		components.FreeCallUserStorage(),
-		storage.NewLockerWithBackground(components.FreeCallLockerStorage(), components.Background()),
+		storage.NewLockerWithRecovery(components.FreeCallLockerStorage(), components.StorageRecovery()),
 		func() ([32]byte, error) {
 			s := components.OrganizationMetaData().GetGroupId()
 			return s, nil

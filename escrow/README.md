@@ -102,6 +102,18 @@ in the same way. A lock is released automatically:
 - If a daemon crashes or loses contact with etcd, etcd removes its locks after
   60 seconds.
 
+The recovery makes one attempt at a time and waits up to 5 seconds after a failed
+one. A new request for a lock that is being recovered uses that recovery instead of
+adding another one, and is refused if it doesn't succeed. While 1024 changes are
+unconfirmed, the daemon refuses requests for other locks. This includes changes that
+are being made, so a burst of more than 1024 simultaneous requests is limited as well.
+Only calls that are already running can exceed this number, because they must be able
+to release what they hold.
+
+After a shutdown has begun, the recovery gets at most 5 more seconds in total. If
+etcd doesn't respond in that time, it removes the remaining locks when their lease
+expires.
+
 A daemon can therefore lose a lock while it is still working. When the call
 finishes, the daemon stores the payment only if nobody else holds the lock and the
 authorized payment hasn't changed since the call started.

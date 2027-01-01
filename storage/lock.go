@@ -1,15 +1,12 @@
 package storage
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 
-	"github.com/singnet/snet-daemon/v6/lifecycle"
 	"go.uber.org/zap"
 )
 
@@ -41,21 +38,21 @@ type Locker interface {
 
 // NewLocker returns a locker backed by atomic storage.
 func NewLocker(storage AtomicStorage) Locker {
-	return NewLockerWithBackground(storage, nil)
+	return NewLockerWithRecovery(storage, NewRecovery(nil))
 }
 
-// NewLockerWithBackground returns a locker that runs its recovery work in the
-// given group, so the daemon can wait for it before it closes the storage.
-func NewLockerWithBackground(storage AtomicStorage, background *lifecycle.Group) Locker {
+// NewLockerWithRecovery returns a locker that uses the given recovery for locks
+// whose state is unknown after a storage error.
+func NewLockerWithRecovery(storage AtomicStorage, recovery *Recovery) Locker {
 	return &atomicLocker{
-		storage:    storage,
-		background: background,
+		storage:  storage,
+		recovery: recovery,
 	}
 }
 
 type atomicLocker struct {
-	storage    AtomicStorage
-	background *lifecycle.Group
+	storage  AtomicStorage
+	recovery *Recovery
 }
 
 const (
@@ -67,9 +64,6 @@ const (
 	// daemon crashes, the storage removes it.
 	unlocked     = "unlocked"
 	lockedPrefix = "locked:"
-
-	recoveryMinDelay = 100 * time.Millisecond
-	recoveryMaxDelay = 5 * time.Second
 )
 
 func (locker *atomicLocker) Lock(name string) (Lock, bool, error) {
@@ -78,7 +72,22 @@ func (locker *atomicLocker) Lock(name string) (Lock, bool, error) {
 		owner:  lockedPrefix + rand.Text(),
 		locker: locker,
 	}
-	ok, err := lock.acquire()
+	done, err := locker.recovery.Begin(lock.subject())
+	if errors.Is(err, ErrRecoveryBusy) {
+		return nil, false, nil
+	}
+	if err != nil {
+		if !errors.Is(err, ErrRecoveryFull) {
+			// Report a lock that is still taken as such, not as a failure.
+			value, present, readErr := locker.storage.Get(name)
+			if readErr == nil && isLocked(KeyValueData{Value: value, Present: present}) {
+				return nil, false, nil
+			}
+		}
+		return nil, false, err
+	}
+	defer done()
+	ok, sent, err := lock.acquire()
 	if err == nil {
 		if !ok {
 			return nil, false, nil
@@ -86,11 +95,15 @@ func (locker *atomicLocker) Lock(name string) (Lock, bool, error) {
 		return lock, true, nil
 	}
 
+	if !sent {
+		return nil, false, err
+	}
+
 	// An error doesn't mean that the lock wasn't acquired: the storage may have
 	// applied the write and lost the reply.
 	acquired, confirmErr := lock.confirm()
 	if confirmErr != nil {
-		lock.retryInBackground("acquisition", lock.abandon)
+		locker.recovery.Retry(lock.subject(), lock.abandon)
 		return nil, false, err
 	}
 	if !acquired {
@@ -111,22 +124,38 @@ func isLocked(state KeyValueData) bool {
 	return state.Present && state.Value != unlocked
 }
 
-func (lock *lockType) acquire() (ok bool, err error) {
-	return lock.locker.storage.ExecuteTransaction(CASRequest{
+// lockSubject identifies a lock in the recovery, which several lockers can share.
+type lockSubject struct {
+	locker *atomicLocker
+	name   string
+}
+
+func (subject lockSubject) String() string { return "lock " + subject.name }
+
+func (lock *lockType) subject() lockSubject {
+	return lockSubject{locker: lock.locker, name: lock.name}
+}
+
+// acquire tries to write the lock. If sent is false, the storage failed before
+// anything was written, so the lock can't have been acquired.
+func (lock *lockType) acquire() (ok, sent bool, err error) {
+	ok, err = lock.locker.storage.ExecuteTransaction(CASRequest{
 		ConditionKeys: []string{lock.name},
 		Update: func(current []KeyValueData) ([]KeyValueData, bool, error) {
 			if isLocked(current[0]) {
 				return nil, false, nil
 			}
+			sent = true
 			return []KeyValueData{{Key: lock.name, Value: lock.owner, Present: true, Leased: true}}, true, nil
 		},
 	})
+	return ok, sent, err
 }
 
 func (lock *lockType) Unlock() error {
 	ok, err := lock.locker.storage.CompareAndSwap(lock.name, lock.owner, unlocked)
 	if err != nil {
-		lock.retryInBackground("release", lock.release)
+		lock.locker.recovery.Retry(lock.subject(), lock.release)
 		return fmt.Errorf("lock release is not confirmed, retrying in the background: %w", err)
 	}
 	if !ok {
@@ -174,37 +203,6 @@ func (lock *lockType) abandon() error {
 		return err
 	}
 	return lock.release()
-}
-
-// retryInBackground repeats the action until the storage confirms it. When the
-// daemon shuts down, the action gets one last attempt.
-func (lock *lockType) retryInBackground(operation string, action func() error) {
-	log := zap.L().With(zap.String("lock.name", lock.name), zap.String("operation", operation))
-	log.Warn("lock state is unknown because of a storage error, recovering it in the background")
-
-	work := func(ctx context.Context) {
-		for delay := recoveryMinDelay; ; delay = min(2*delay, recoveryMaxDelay) {
-			select {
-			case <-ctx.Done():
-			case <-time.After(delay):
-			}
-			err := action()
-			if err == nil {
-				log.Info("lock is recovered")
-				return
-			}
-			if ctx.Err() != nil {
-				log.Error("lock is not recovered before shutdown. Please check it and unlock it manually if needed.", zap.Error(err))
-				return
-			}
-		}
-	}
-	if !lock.locker.background.Go(work) {
-		// The daemon is already shutting down.
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		work(ctx)
-	}
 }
 
 func (lock *lockType) ExecuteTransaction(store AtomicStorage, request CASRequest) (bool, error) {
